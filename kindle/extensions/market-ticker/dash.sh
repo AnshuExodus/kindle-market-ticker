@@ -162,6 +162,7 @@ case "$1" in
         if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
             log "already running"; exit 0
         fi
+        log "dashboard loop starting (pid $$)"
         echo $$ > "$PIDFILE"
         trap 'rm -f "$PIDFILE"; start_gui; exit 0' TERM INT
         stop_gui
