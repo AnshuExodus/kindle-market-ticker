@@ -76,19 +76,20 @@ def get_index(symbol):
     }
 
 
-def panel(d, y, name, idx):
+def panel(d, x, name, idx):
+    """One index in a 400px-wide column (landscape side-by-side layout)."""
     price, ch, pct, closes = idx["price"], idx["change"], idx["change_pct"], idx["closes"]
-    d.text((36, y), name, font=font("bold", 34), fill=0)
-    d.text((36, y + 44), f"{price:,.0f}", font=font("bold", 62), fill=0)
+    d.text((x, 24), name, font=font("bold", 36), fill=0)
+    d.text((x, 74), f"{price:,.0f}", font=font("bold", 64), fill=0)
 
-    tx, ty = 370, y + 58
+    tx, ty = x, 164
     if ch >= 0:
-        d.polygon([(tx, ty + 26), (tx + 15, ty), (tx + 30, ty + 26)], fill=0)
+        d.polygon([(tx, ty + 28), (tx + 16, ty), (tx + 32, ty + 28)], fill=0)
     else:
-        d.polygon([(tx, ty), (tx + 30, ty), (tx + 15, ty + 26)], fill=0)
-    d.text((tx + 42, y + 48), f"{abs(ch):,.0f}  {pct:+.2f}%", font=font("bold", 38), fill=0)
+        d.polygon([(tx, ty), (tx + 32, ty), (tx + 16, ty + 28)], fill=0)
+    d.text((tx + 44, ty - 4), f"{abs(ch):,.0f}  {pct:+.2f}%", font=font("bold", 38), fill=0)
 
-    x0, y0, x1, y1 = 36, y + 128, W - 36, y + 218
+    x0, y0, x1, y1 = x, 246, x + 340, 476
     lo, hi = min(closes), max(closes)
     pad = (hi - lo) * 0.12 or 1
     lo, hi = lo - pad, hi + pad
@@ -96,20 +97,18 @@ def panel(d, y, name, idx):
     def Y(v):
         return y1 - (v - lo) / (hi - lo) * (y1 - y0)
 
-    # Dashed line at the level from a year ago.
-    py = Y(closes[0])
-    for x in range(x0, x1, 22):
-        d.line([(x, py), (x + 12, py)], fill=150, width=2)
+    py = Y(closes[0])  # dashed line at the level from a year ago
+    for xx in range(x0, x1, 22):
+        d.line([(xx, py), (xx + 12, py)], fill=150, width=2)
 
     xy = [(x0 + i * (x1 - x0) / (len(closes) - 1), Y(v)) for i, v in enumerate(closes)]
     d.line(xy, fill=0, width=4, joint="curve")
     d.ellipse([xy[-1][0] - 8, xy[-1][1] - 8, xy[-1][0] + 8, xy[-1][1] + 8], fill=0)
 
     yr = (price / closes[0] - 1) * 100
-    d.text((x0, y1 + 6), f"1Y {yr:+.1f}%", font=font("bold", 26), fill=0)
-    t = f"H {idx['high_52w']:,.0f}   L {idx['low_52w']:,.0f}"
-    d.text((x1 - d.textlength(t, font=font("regular", 26)), y1 + 6), t,
-           font=font("regular", 26), fill=90)
+    d.text((x, y1 + 10), f"1Y {yr:+.1f}%", font=font("bold", 28), fill=0)
+    d.text((x, y1 + 46), f"H {idx['high_52w']:,.0f}  L {idx['low_52w']:,.0f}",
+           font=font("regular", 25), fill=90)
 
 
 def market_status(now):
@@ -124,17 +123,21 @@ def main():
     img = Image.new("L", (W, H), 255)
     d = ImageDraw.Draw(img)
     data = [(name, get_index(sym)) for name, sym in INDICES]
-    panel(d, 14, data[0][0], data[0][1])
-    d.line([(36, 292), (W - 36, 292)], fill=0, width=3)
-    panel(d, 304, data[1][0], data[1][1])
+    panel(d, 36, data[0][0], data[0][1])
+    d.line([(400, 24), (400, 548)], fill=0, width=3)
+    panel(d, 428, data[1][0], data[1][1])
 
     now = datetime.now(IST)
     # Data timestamp from Yahoo (regularMarketTime), shown in IST.
     mt = data[0][1]["market_time"]
     stamp = datetime.fromtimestamp(mt, IST).strftime("%d %b %H:%M") if mt else "?"
     footer = f"Data {stamp} IST - {market_status(now)} - rendered {now.strftime('%H:%M')}"
-    d.text((36, H - 34), footer, font=font("regular", 24), fill=90)
+    d.text((36, H - 30), footer, font=font("regular", 22), fill=90)
 
+    # The Kindle panel is portrait 600x800; rotate the landscape canvas
+    # so the PNG fills the framebuffer exactly. Turn the Kindle sideways
+    # to read it. Flip to ROTATE_270 if it ends up upside down.
+    img = img.transpose(Image.ROTATE_90)
     img.save(OUT, optimize=True)
     print(f"wrote {OUT} ({os.path.getsize(OUT)} bytes)")
 
