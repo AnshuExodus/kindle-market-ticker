@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Render NIFTY 50 + SENSEX as an 800x600 grayscale PNG for a Kindle basic.
+
+Data: Yahoo Finance chart endpoint (unofficial, ~15 min delayed, no key).
+  ^NSEI  = NIFTY 50
+  ^BSESN = SENSEX
+Each index: today's price / points / % vs previous close, plus a 1-year
+daily-close trend line with the year-ago level dashed.
+"""
+import json
+import os
+import sys
+import urllib.request
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
+
+from PIL import Image, ImageDraw, ImageFont
+
+W, H = 800, 600
+IST = ZoneInfo("Asia/Kolkata")
+INDICES = [("NIFTY 50", "%5ENSEI"), ("SENSEX", "%5EBSESN")]
+OUT = os.environ.get("OUT", "ticker.png")
+
+FONT_CANDIDATES = {
+    "bold": [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+    ],
+    "regular": [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    ],
+}
+
+
+def font(kind, size):
+    for path in FONT_CANDIDATES[kind]:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
+
+
+def fetch(symbol, range_, interval):
+    url = (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+        f"?range={range_}&interval={interval}"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.load(resp)
+    return data["chart"]["result"][0]
+
+
+def get_index(symbol):
+    year = fetch(symbol, "1y", "1d")
+    closes = [c for c in year["indicators"]["quote"][0]["close"] if c]
+    meta = year["meta"]
+    price = meta["regularMarketPrice"]
+    prev_close = meta.get("chartPreviousClose") or closes[-2]
+    # Today's move: prefer Yahoo's own change fields when present.
+    change = meta.get("fulldayChange", price - prev_close)
+    change_pct = meta.get(
+        "fulldayChangePercent", (price - prev_close) / prev_close * 100
+    )
+    # Make sure the last point on the 1Y line is the current price.
+    if closes and abs(closes[-1] - price) > 0.01:
+        closes.append(price)
+    return {
+        "price": price,
+        "change": change,
+        "change_pct": change_pct,
+        "closes": closes,
+        "high_52w": meta.get("fiftyTwoWeekHigh", max(closes)),
+        "low_52w": meta.get("fiftyTwoWeekLow", min(closes)),
+        "market_time": meta.get("regularMarketTime"),
+    }
+
+
+def panel(d, y, name, idx):
+    price, ch, pct, closes = idx["price"], idx["change"], idx["change_pct"], idx["closes"]
+    d.text((36, y), name, font=font("bold", 34), fill=0)
+    d.text((36, y + 44), f"{price:,.0f}", font=font("bold", 62), fill=0)
+
+    tx, ty = 370, y + 58
+    if ch >= 0:
+        d.polygon([(tx, ty + 26), (tx + 15, ty), (tx + 30, ty + 26)], fill=0)
+    else:
+        d.polygon([(tx, ty), (tx + 30, ty), (tx + 15, ty + 26)], fill=0)
+    d.text((tx + 42, y + 48), f"{abs(ch):,.0f}  {pct:+.2f}%", font=font("bold", 38), fill=0)
+
+    x0, y0, x1, y1 = 36, y + 128, W - 36, y + 218
+    lo, hi = min(closes), max(closes)
+    pad = (hi - lo) * 0.12 or 1
+    lo, hi = lo - pad, hi + pad
+
+    def Y(v):
+        return y1 - (v - lo) / (hi - lo) * (y1 - y0)
+
+    # Dashed line at the level from a year ago.
+    py = Y(closes[0])
+    for x in range(x0, x1, 22):
+        d.line([(x, py), (x + 12, py)], fill=150, width=2)
+
+    xy = [(x0 + i * (x1 - x0) / (len(closes) - 1), Y(v)) for i, v in enumerate(closes)]
+    d.line(xy, fill=0, width=4, joint="curve")
+    d.ellipse([xy[-1][0] - 8, xy[-1][1] - 8, xy[-1][0] + 8, xy[-1][1] + 8], fill=0)
+
+    yr = (price / closes[0] - 1) * 100
+    d.text((x0, y1 + 6), f"1Y {yr:+.1f}%", font=font("bold", 26), fill=0)
+    t = f"H {idx['high_52w']:,.0f}   L {idx['low_52w']:,.0f}"
+    d.text((x1 - d.textlength(t, font=font("regular", 26)), y1 + 6), t,
+           font=font("regular", 26), fill=90)
+
+
+def market_status(now):
+    if now.weekday() >= 5:
+        return "market closed (weekend)"
+    if time(9, 15) <= now.time() <= time(15, 30):
+        return "market open"
+    return "market closed"
+
+
+def main():
+    img = Image.new("L", (W, H), 255)
+    d = ImageDraw.Draw(img)
+    data = [(name, get_index(sym)) for name, sym in INDICES]
+    panel(d, 14, data[0][0], data[0][1])
+    d.line([(36, 292), (W - 36, 292)], fill=0, width=3)
+    panel(d, 304, data[1][0], data[1][1])
+
+    now = datetime.now(IST)
+    # Data timestamp from Yahoo (regularMarketTime), shown in IST.
+    mt = data[0][1]["market_time"]
+    stamp = datetime.fromtimestamp(mt, IST).strftime("%d %b %H:%M") if mt else "?"
+    footer = f"Data {stamp} IST - {market_status(now)} - rendered {now.strftime('%H:%M')}"
+    d.text((36, H - 34), footer, font=font("regular", 24), fill=90)
+
+    img.save(OUT, optimize=True)
+    print(f"wrote {OUT} ({os.path.getsize(OUT)} bytes)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
